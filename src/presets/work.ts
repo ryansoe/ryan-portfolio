@@ -36,9 +36,16 @@ export const work: Work[] = [
   {
     id: 3,
     company: "Algoverse",
-    date: "2026 - Present",
+    date: "2026",
     type: "Research",
     imageUrl: "/work/algoverse.jpeg",
+  },
+  {
+    id: 4,
+    company: "Lockheed Martin",
+    date: "Present",
+    type: "Software",
+    imageUrl: "/work/lockheed.jpeg",
   },
 ];
 
