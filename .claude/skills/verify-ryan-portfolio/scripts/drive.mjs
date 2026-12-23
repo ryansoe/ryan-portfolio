@@ -52,6 +52,7 @@ async function aria(name, locator) {
   writeFileSync(p, await locator.ariaSnapshot());
   console.log(`evidence ${p}`);
 }
+// Project card hover fills by grid position (globals.css), as computed rgb() strings.
 const imgLoaded = (loc) => loc.evaluate((img) => img.complete && img.naturalWidth > 0);
 
 async function openHome() {
@@ -95,6 +96,119 @@ const journeys = {
     check(n > 0, `${n} social links`);
     await aria("hero", page.locator("section").first());
     await shot("hero");
+
+    // Desktop: hovering the name slides a copy-email button out to its right; the name stays.
+    // Mobile (< sm): tapping the name swaps it for the button in place. Clicking the button copies the address.
+    const mobile = viewport === "mobile";
+    const how = mobile ? "tap" : "hover";
+    const EMAIL = "ryansoe26@gmail.com", SHOWN = "ryansoe26 [at] gmail (dot) com";
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(URL_).origin });
+    const hero = page.locator("section").first();
+    const btn = hero.getByRole("button", { name: "Copy email address" });
+    const style = (loc) => loc.evaluate((el) => { const s = getComputedStyle(el);
+      return { opacity: s.opacity, fontStyle: s.fontStyle, fontWeight: Number(s.fontWeight), fontFamily: s.fontFamily, pointerEvents: s.pointerEvents }; });
+    // The button stacks the email and "copied!" and crossfades them; the label is whichever is opaque.
+    const label = () => btn.evaluate((el) => [...el.querySelectorAll(".grid > span")]
+      .find((s) => getComputedStyle(s).opacity === "1")?.textContent.trim() ?? null);
+    const clip = () => page.evaluate(() => navigator.clipboard.readText());
+    const taglineY = async () => (await tagline.boundingBox()).y;
+    const y0 = await taglineY();
+    const hidden = await style(btn);
+    check(hidden.opacity === "0" && hidden.pointerEvents === "none", "email hidden and not clickable before hover");
+    await page.evaluate(() => navigator.clipboard.writeText(""));
+    if (mobile) await h1.tap();
+    else await h1.hover();
+    // 100ms into the 300ms ease-out the email is still sliding in from the left (desktop only).
+    await page.waitForTimeout(100);
+    const slideX = await btn.evaluate((el) => parseFloat(getComputedStyle(el).translate.split(" ")[0]) || 0);
+    if (!mobile) check(slideX < 0 && slideX > -16, `email slides in from the left (translate-x ${slideX.toFixed(1)}px at 100ms)`);
+    await page.waitForTimeout(400);
+    const shown = await style(btn);
+    observed.email = await label();
+    observed.emailStyle = shown;
+    check(observed.email === SHOWN, `${how} shows obfuscated email: "${observed.email}"`);
+    check(shown.opacity === "1" && shown.pointerEvents === "auto", `email opacity 1 and clickable on ${how}`);
+    check(shown.fontStyle === "italic" && shown.fontWeight >= 500 && /Roboto Mono/.test(shown.fontFamily),
+      `email is italic, weight ${shown.fontWeight}, ${shown.fontFamily}`);
+    observed.italicFaces = await page.evaluate(() => [...document.fonts]
+      .filter((f) => /Roboto Mono/.test(f.family) && f.style === "italic" && f.status === "loaded").map((f) => `${f.family} ${f.weight}`));
+    check(observed.italicFaces.length > 0, `a real Roboto Mono italic face is loaded (${observed.italicFaces.join(", ")})`);
+    const nameOpacity = (await style(h1)).opacity;
+    check(mobile ? nameOpacity === "0" : nameOpacity === "1", `name opacity ${nameOpacity} on ${how} (${mobile ? "swapped out" : "stays"})`);
+    observed.taglineYShift = (await taglineY()) - y0;
+    check(observed.taglineYShift === 0, `tagline does not move on ${how} (shift ${observed.taglineYShift}px)`);
+    // Text box, not the button box: on desktop the button's left padding bridges the gap to the name.
+    const textBox = () => btn.evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el.querySelector(".grid > span"));
+      const b = r.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height, lines: r.getClientRects().length }; });
+    const fits = async (w) => { const t = await textBox(); return { ok: t.x >= 0 && t.x + t.width <= w && t.lines === 1, t }; };
+    const nb = await h1.boundingBox();
+    const tb = await textBox();
+    observed.emailBox = tb;
+    if (mobile) check(Math.abs(tb.x - nb.x) < 1, `email sits where the name was (x ${Math.round(tb.x)} vs ${Math.round(nb.x)})`);
+    else check(tb.x > nb.x + nb.width, `email starts right of the name (${Math.round(tb.x)}px > ${Math.round(nb.x + nb.width)}px)`);
+    const vw = VIEWPORTS[viewport].viewport.width;
+    const f = await fits(vw);
+    check(f.ok, `email fits the ${vw}px viewport on one line (right edge ${Math.round(f.t.x + f.t.width)}px)`);
+    check(await clip() === "", `revealing by ${how} does not copy`);
+    await shot(`hero-name-${how}`, { clip: await hero.boundingBox() });
+
+    if (mobile) await btn.tap();
+    else await btn.click();
+    await page.waitForTimeout(400);
+    observed.clipboard = await clip();
+    check(observed.clipboard === EMAIL, `${mobile ? "tapping" : "clicking"} the email copies "${observed.clipboard}"`);
+    check(await label() === "copied!", `label reads "${await label()}" after copy`);
+    observed.copiedOffset = await btn.evaluate((el) => { const [e, c] = el.querySelectorAll(".grid > span");
+      const x = (n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().x; };
+      return x(c) - x(e); });
+    check(Math.abs(observed.copiedOffset) < 1, `copied! is left-aligned with the email (offset ${observed.copiedOffset.toFixed(1)}px)`);
+    if (!mobile) {
+      const c = await style(btn);
+      check(c.fontStyle === "italic" && c.opacity === "1", "copied! keeps the email styling");
+      await shot("hero-name-copied", { clip: await hero.boundingBox() });
+    }
+    // copied! holds 900ms then fades back over 300ms: back to the email by ~1.4s after the click.
+    await page.waitForTimeout(650);
+    observed.revertMidOpacity = await btn.evaluate((el) => getComputedStyle(el.querySelector(".grid > span")).opacity);
+    check(Number(observed.revertMidOpacity) > 0 && Number(observed.revertMidOpacity) < 1, `email fades back in, not a cut (opacity ${observed.revertMidOpacity} mid-fade)`);
+    await page.waitForTimeout(400);
+    check(await label() === SHOWN, `label is back to the email ~1.45s after copying ("${await label()}")`);
+
+    // Desktop: the button keeps mouse focus after the click; moving away must still hide it.
+    if (mobile) await page.evaluate(() => document.activeElement?.blur());
+    else await page.mouse.move(vw - 1, VIEWPORTS[viewport].viewport.height - 1);
+    await page.waitForTimeout(500);
+    const back = [(await style(btn)).opacity, (await style(h1)).opacity];
+    check(back[0] === "0" && back[1] === "1", `${mobile ? "blur" : "leaving the name"} hides the email (email ${back[0]}, name ${back[1]})`);
+
+    if (!mobile) {
+      // Click blank page corner so Tab starts from the top, not after the button focused earlier.
+      await page.mouse.click(1, 1);
+      await page.keyboard.press("Tab");
+      await page.waitForTimeout(500);
+      check(await btn.evaluate((el) => el === document.activeElement), "Tab focuses the email button");
+      check((await style(btn)).opacity === "1" && (await style(h1)).opacity === "1", "Tab focus reveals the email beside the name");
+      check(await btn.evaluate((el) => getComputedStyle(el).textDecorationLine === "underline"), "keyboard focus underlines the email");
+      await shot("hero-name-focus", { clip: await hero.boundingBox() });
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(400);
+      check(await clip() === EMAIL && await label() === "copied!", "Enter on the focused button copies");
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.waitForTimeout(1900);
+
+      // sm breakpoint: the narrowest width that uses the slide-out layout.
+      await page.setViewportSize({ width: 640, height: 900 });
+      await page.waitForTimeout(300);
+      await h1.hover();
+      await page.waitForTimeout(500);
+      const f640 = await fits(640);
+      const nb640 = await h1.boundingBox();
+      check(f640.ok && f640.t.x > nb640.x + nb640.width, `at 640px the email sits right of the name on one line (right edge ${Math.round(f640.t.x + f640.t.width)}px)`);
+      await shot("hero-name-hover-640", { clip: await hero.boundingBox() });
+      await page.mouse.move(1, 899);
+      await page.setViewportSize(VIEWPORTS[viewport].viewport);
+      await page.waitForTimeout(500);
+    }
     if (n > 0) {
       const u = await popupUrl(links.first());
       observed.firstLinkOpened = u;
@@ -138,11 +252,11 @@ const journeys = {
       const card = cards.nth(i);
       await card.scrollIntoViewIfNeeded();
       // Stagger (50ms x index) plus a 0.4s transition: wait for the settled state, not a fixed delay.
-      await page.waitForFunction((el) => getComputedStyle(el).opacity === "1" && ["none", "matrix(1, 0, 0, 1, 0, 0)"].includes(getComputedStyle(el).transform),
-        await card.elementHandle(), { timeout: 5000 }).catch(() => {});
+      const settled = (el) => getComputedStyle(el).opacity === "1" && ["none", "matrix(1, 0, 0, 1, 0, 0)"].includes(getComputedStyle(el).transform);
+      await page.waitForFunction(settled, await card.elementHandle(), { timeout: 5000 }).catch(() => {});
       const title = (await card.getByRole("heading", { level: 3 }).textContent())?.trim();
       const tags = await card.locator("span.uppercase.rounded-md").allTextContents();
-      const visible = await card.evaluate((el) => getComputedStyle(el).opacity === "1" && ["none", "matrix(1, 0, 0, 1, 0, 0)"].includes(getComputedStyle(el).transform));
+      const visible = await card.evaluate(settled);
       const img = card.getByRole("img", { name: title, exact: true });
       const loaded = await imgLoaded(img);
       const explore = card.getByRole("link", { name: /^Explore/ });
@@ -151,15 +265,36 @@ const journeys = {
         explore: (await explore.count()) ? await explore.getAttribute("href") : null,
         github: (await github.count()) ? await github.getAttribute("href") : null };
       const video = card.locator("video");
-      if (await video.count()) {
-        if (viewport === "desktop") {
-          await card.hover();
-          await page.waitForTimeout(800);
+      const hasVideo = (await video.count()) > 0;
+      if (viewport === "desktop") {
+        const face = card.locator(".project-card-hover");
+        const look = () => face.evaluate((el) => { const s = getComputedStyle(el), g = getComputedStyle(el, "::before");
+          return { image: g.backgroundImage, layerOpacity: g.opacity, shadow: s.boxShadow }; });
+        await card.hover();
+        // 100ms into the 300ms fade the gradient layer must be partly visible.
+        await page.waitForTimeout(100);
+        const mid = (await look()).layerOpacity;
+        await page.waitForTimeout(700);
+        const style = await look();
+        Object.assign(rec, { hoverGradient: style.image, hoverShadow: style.shadow, midLayerOpacity: mid });
+        check(/^linear-gradient\(rgb/.test(style.image) && style.layerOpacity === "1",
+          `"${title}" hover shows the top-to-bottom gradient (layer opacity ${style.layerOpacity})`);
+        check(/^rgb\(0, 0, 0\) 8px 8px 0px/.test(style.shadow), `"${title}" hover shadow is black 8px 8px (${style.shadow})`);
+        check(Number(mid) > 0 && Number(mid) < 1, `"${title}" gradient fades in (opacity ${mid} at 100ms)`);
+        if (i === 0) await shot("card1-hover", { clip: await card.boundingBox() });
+        if (i < 2 && n > 1) {
+          const [a, b] = [await cards.nth(0).boundingBox(), await cards.nth(1).boundingBox()];
+          const x = Math.min(a.x, b.x) - 16, y = Math.min(a.y, b.y) - 16;
+          await shot(`cards12-card${i + 1}-hover`, { clip: { x, y,
+            width: Math.max(a.x + a.width, b.x + b.width) + 16 - x, height: Math.max(a.y + a.height, b.y + b.height) + 16 - y } });
+        }
+        if (hasVideo) {
           rec.hoverPlays = await video.evaluate((v) => !v.paused && v.currentTime > 0 && v.readyState >= 2);
           rec.hoverVideoOpacity = await video.evaluate((v) => getComputedStyle(v).opacity);
-          if (i === 0) await shot("card1-hover", { clip: await card.boundingBox() });
-          await page.mouse.move(0, 0);
-          await page.waitForTimeout(400);
+        }
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(400);
+        if (hasVideo) {
           rec.pausedAfterLeave = await video.evaluate((v) => v.paused);
           check(rec.hoverPlays && rec.hoverVideoOpacity === "1" && rec.pausedAfterLeave, `"${title}" hover plays video, leave pauses it`);
         }
