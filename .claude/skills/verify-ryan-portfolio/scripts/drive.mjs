@@ -1,0 +1,247 @@
+// Drives the portfolio in headless Chromium and writes evidence.
+// Invoked by `verify drive <journey> [--viewport desktop|mobile]`; not meant to run directly.
+import { createRequire } from "node:module";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+
+const require = createRequire(path.join(process.env.VERIFY_PW_HOME, "node_modules", "x.js"));
+const { chromium } = require("playwright");
+
+const URL_ = process.env.VERIFY_URL;
+const OUT = process.env.VERIFY_OUT;
+const args = process.argv.slice(2);
+const journey = args[0];
+const vpIdx = args.indexOf("--viewport");
+const viewport = vpIdx >= 0 ? args[vpIdx + 1] : "desktop";
+const VIEWPORTS = {
+  desktop: { viewport: { width: 1440, height: 900 } },
+  mobile: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 },
+};
+if (!VIEWPORTS[viewport]) throw new Error(`unknown viewport ${viewport}`);
+
+const failures = [];
+const observed = {};
+const blockedExternal = [];
+const blockedNavigations = [];
+const check = (ok, msg) => { if (!ok) failures.push(msg); console.log(`${ok ? "PASS" : "FAIL"} ${msg}`); };
+const tag = (name) => `${journey}-${viewport}-${name}`;
+
+const browser = await chromium.launch();
+const context = await browser.newContext(VIEWPORTS[viewport]);
+// Keep the run offline: anything not served by our dev server is recorded and aborted.
+await context.route("**/*", (route) => {
+  const u = route.request().url();
+  if (u.startsWith(URL_) || u.startsWith("data:") || u.startsWith("blob:")) return route.continue();
+  blockedExternal.push(u);
+  if (route.request().isNavigationRequest()) blockedNavigations.push(u);
+  return route.abort();
+});
+const page = await context.newPage();
+const consoleErrors = [];
+page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text()); });
+page.on("pageerror", (e) => consoleErrors.push(String(e)));
+
+async function shot(name, opts = {}) {
+  const p = path.join(OUT, `${tag(name)}.png`);
+  await page.screenshot({ path: p, ...opts });
+  console.log(`evidence ${p}`);
+}
+async function aria(name, locator) {
+  const p = path.join(OUT, `${tag(name)}.aria.yml`);
+  writeFileSync(p, await locator.ariaSnapshot());
+  console.log(`evidence ${p}`);
+}
+const imgLoaded = (loc) => loc.evaluate((img) => img.complete && img.naturalWidth > 0);
+
+async function openHome() {
+  await page.goto(URL_, { waitUntil: "load" });
+  // Hide the Next.js dev-mode badge so it does not cover content in screenshots. Harness-only.
+  await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
+  // Page-load cascade ends ~750ms + 600ms animation; project observers start at 900ms.
+  await page.waitForTimeout(2000);
+}
+
+// Clicks a new-tab link and returns the URL the new tab tried to navigate to.
+// The navigation itself is aborted by the offline route, so the popup ends on a chrome-error page.
+async function popupUrl(link) {
+  const before = blockedNavigations.length;
+  const [popup] = await Promise.all([context.waitForEvent("page"), link.click()]);
+  for (let i = 0; i < 50 && blockedNavigations.length === before; i++) await page.waitForTimeout(100);
+  await popup.close();
+  return blockedNavigations[before] ?? null;
+}
+
+const journeys = {
+  async hero() {
+    await openHome();
+    const h1 = page.getByRole("heading", { level: 1 });
+    observed.name = (await h1.textContent())?.trim();
+    check(!!observed.name, `hero h1 renders a name: "${observed.name}"`);
+    const tagline = page.locator("section").first().locator("p").first();
+    observed.tagline = (await tagline.textContent())?.trim();
+    check(!!observed.tagline && await tagline.isVisible(), `tagline visible: "${observed.tagline}"`);
+    const links = page.getByRole("link", { name: /^Visit / });
+    const n = await links.count();
+    observed.links = [];
+    for (let i = 0; i < n; i++) {
+      const l = links.nth(i);
+      const rec = { label: await l.getAttribute("aria-label"), text: (await l.textContent())?.trim(),
+        href: await l.getAttribute("href"), target: await l.getAttribute("target"), rel: await l.getAttribute("rel"), visible: await l.isVisible() };
+      observed.links.push(rec);
+      check(rec.visible && rec.target === "_blank" && /noopener/.test(rec.rel ?? "") && /^https:\/\//.test(rec.href ?? ""),
+        `social link "${rec.text}" visible, https, opens new tab with noopener`);
+    }
+    check(n > 0, `${n} social links`);
+    await aria("hero", page.locator("section").first());
+    await shot("hero");
+    if (n > 0) {
+      const u = await popupUrl(links.first());
+      observed.firstLinkOpened = u;
+      check(u === observed.links[0].href, `clicking "${observed.links[0].text}" opens ${u}`);
+    }
+  },
+
+  async experience() {
+    await openHome();
+    const heading = page.getByRole("heading", { name: "Experience" });
+    check(await heading.isVisible(), "Experience heading visible");
+    check(await imgLoaded(page.getByRole("img", { name: "Work icon" })), "Work icon loaded");
+    const rows = page.locator("section:has(h2:text-is('Experience')) h4");
+    const n = await rows.count();
+    observed.rows = [];
+    for (let i = 0; i < n; i++) {
+      const row = rows.nth(i).locator("xpath=ancestor::div[contains(@class,'py-2')][1]");
+      const company = (await rows.nth(i).textContent())?.trim();
+      const date = (await row.locator("span.font-roboto-mono.text-gray-400").textContent())?.trim();
+      const type = (await row.locator(".text-right span").textContent())?.trim();
+      const logo = row.getByRole("img", { name: `${company} logo` });
+      const loaded = await imgLoaded(logo);
+      observed.rows.push({ company, date, type, logoLoaded: loaded });
+      check(!!company && !!date && !!type && loaded, `row ${i + 1}: ${company} | ${date} | ${type} | logo loaded`);
+    }
+    check(n > 0, `${n} experience rows (rendered top to bottom = highest preset id first)`);
+    const box = page.locator("section:has(h2:text-is('Experience'))");
+    await box.scrollIntoViewIfNeeded();
+    await aria("experience", box);
+    await shot("experience", { clip: await box.boundingBox() });
+  },
+
+  async projects() {
+    await openHome();
+    check(await page.getByRole("heading", { name: "Projects" }).isVisible(), "Projects heading visible");
+    const cards = page.locator("section:has(h2:text-is('Projects')) .grid > div");
+    const n = await cards.count();
+    check(n > 0, `${n} project cards (rendered order = highest preset id first)`);
+    observed.cards = [];
+    for (let i = 0; i < n; i++) {
+      const card = cards.nth(i);
+      await card.scrollIntoViewIfNeeded();
+      // Stagger (50ms x index) plus a 0.4s transition: wait for the settled state, not a fixed delay.
+      await page.waitForFunction((el) => getComputedStyle(el).opacity === "1",
+        await card.elementHandle(), { timeout: 5000 }).catch(() => {});
+      const title = (await card.getByRole("heading", { level: 3 }).textContent())?.trim();
+      const tags = await card.locator("span.uppercase.rounded-md").allTextContents();
+      const visible = await card.evaluate((el) => getComputedStyle(el).opacity === "1" && ["none", "matrix(1, 0, 0, 1, 0, 0)"].includes(getComputedStyle(el).transform));
+      const img = card.getByRole("img", { name: title, exact: true });
+      const loaded = await imgLoaded(img);
+      const explore = card.getByRole("link", { name: /^Explore/ });
+      const github = card.getByRole("link", { name: /^GitHub/ });
+      const rec = { title, tags, visible, imageLoaded: loaded,
+        explore: (await explore.count()) ? await explore.getAttribute("href") : null,
+        github: (await github.count()) ? await github.getAttribute("href") : null };
+      const video = card.locator("video");
+      if (await video.count()) {
+        if (viewport === "desktop") {
+          await card.hover();
+          await page.waitForTimeout(800);
+          rec.hoverPlays = await video.evaluate((v) => !v.paused && v.currentTime > 0 && v.readyState >= 2);
+          rec.hoverVideoOpacity = await video.evaluate((v) => getComputedStyle(v).opacity);
+          if (i === 0) await shot("card1-hover", { clip: await card.boundingBox() });
+          await page.mouse.move(0, 0);
+          await page.waitForTimeout(400);
+          rec.pausedAfterLeave = await video.evaluate((v) => v.paused);
+          check(rec.hoverPlays && rec.hoverVideoOpacity === "1" && rec.pausedAfterLeave, `"${title}" hover plays video, leave pauses it`);
+        }
+      }
+      observed.cards.push(rec);
+      check(!!title && visible && loaded && tags.length > 0, `"${title}" visible after scroll, image loaded, ${tags.length} tags`);
+      for (const [k, h] of [["Explore", rec.explore], ["GitHub", rec.github]])
+        if (h) check(/^https:\/\//.test(h), `"${title}" ${k} link -> ${h}`);
+    }
+    const grid = page.locator("section:has(h2:text-is('Projects'))");
+    await aria("projects", grid);
+    await shot("projects-full", { fullPage: true });
+  },
+
+  async footer() {
+    await openHome();
+    await page.keyboard.press("End");
+    await page.waitForTimeout(1500);
+    const footer = page.locator("footer");
+    const contact = footer.getByRole("link", { name: /CONTACT ME/i });
+    const version = footer.getByRole("link", { name: /VERSION/i });
+    observed.contactHref = await contact.getAttribute("href");
+    observed.versionText = (await version.textContent())?.trim();
+    observed.versionHref = await version.getAttribute("href");
+    observed.versionTarget = await version.getAttribute("target");
+    const credit = footer.getByText(/DESIGNED AND BUILT BY/i).filter({ visible: true });
+    observed.creditVisibleCount = await credit.count();
+    check(await contact.isVisible() && /^mailto:.+@.+/.test(observed.contactHref ?? ""), `CONTACT ME visible -> ${observed.contactHref}`);
+    check(await version.isVisible() && /^https:\/\//.test(observed.versionHref ?? "") && observed.versionTarget === "_blank", `"${observed.versionText}" visible -> ${observed.versionHref} (new tab)`);
+    check(observed.creditVisibleCount === 1, `exactly one credit line visible at ${viewport} (got ${observed.creditVisibleCount})`);
+    const faded = await footer.locator(".scroll-fade-animate").evaluateAll((els) => els.filter((e) => getComputedStyle(e).display !== "none").every((e) => e.classList.contains("scroll-fade-visible")));
+    check(faded, "every displayed footer block faded in on scroll");
+    await aria("footer", footer);
+    await shot("footer", { clip: await footer.boundingBox() });
+    const u = await popupUrl(version);
+    observed.versionOpened = u;
+    check(u === observed.versionHref, `clicking version opens ${u}`);
+  },
+
+  // Settled full-page screenshot for before/after pixel comparison (scripts/compare.py).
+  // Jittering icons are frozen and videos left unplayed so two runs of the same code match.
+  async snapshot() {
+    await openHome();
+    // NoisyIcon jitters its wrapper with an inline transform every 500ms; pin it so runs compare.
+    await page.addStyleTag({ content: 'div:has(> img[alt$="icon"]) { transform: none !important; }' });
+    // Cards wait 900ms before observing; give them time, then walk the page so every scroll fade fires.
+    for (let y = 0; y <= await page.evaluate(() => document.body.scrollHeight); y += 300) {
+      await page.evaluate((v) => window.scrollTo(0, v), y);
+      await page.waitForTimeout(150);
+    }
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(300);
+    const unsettled = await page.evaluate(() => [...document.querySelectorAll("body *")]
+      .filter((e) => getComputedStyle(e).opacity !== "1" && getComputedStyle(e).display !== "none" && !e.closest("video"))
+      .map((e) => e.className.toString().slice(0, 60)));
+    observed.unsettled = unsettled;
+    check(unsettled.length === 0, `every element settled at opacity 1 (${unsettled.length} not)`);
+    await shot("page", { fullPage: true, animations: "disabled" });
+    // Timing probe: cards already in view must still be hidden before the 900ms observer start.
+    await page.goto(URL_, { waitUntil: "load" });
+    await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
+    const firstCard = page.locator("section:has(h2:text-is('Projects')) .grid > div").first();
+    observed.firstCardOpacityEarly = await firstCard.evaluate((el) => getComputedStyle(el).opacity);
+    check(observed.firstCardOpacityEarly === "0", `first card still hidden right after load (opacity ${observed.firstCardOpacityEarly})`);
+  },
+};
+journeys.all = async () => { for (const j of ["hero", "experience", "projects", "footer"]) { console.log(`--- ${j}`); await journeys[j](); } };
+
+if (!journeys[journey]) { console.error(`unknown journey "${journey}"; one of ${Object.keys(journeys).join(", ")}`); process.exit(2); }
+try {
+  await journeys[journey]();
+} catch (e) {
+  failures.push(`journey threw: ${e.message}`);
+  console.log(`FAIL journey threw: ${e.message}`);
+  await shot("error").catch(() => {});
+}
+const realErrors = consoleErrors.filter((e) => !/ERR_FAILED|net::/.test(e));
+check(realErrors.length === 0, `no page/console errors (${realErrors.length})`);
+const report = { journey, viewport, url: URL_, at: new Date().toISOString(), observed, failures, consoleErrors, blockedExternal };
+const rp = path.join(OUT, `${tag("report")}.json`);
+writeFileSync(rp, JSON.stringify(report, null, 2));
+console.log(`evidence ${rp}`);
+await browser.close();
+console.log(failures.length ? `RESULT FAIL (${failures.length})` : "RESULT PASS");
+process.exit(failures.length ? 1 : 0);
