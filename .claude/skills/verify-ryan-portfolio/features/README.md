@@ -26,3 +26,4 @@ This is the maintained list of what a visitor can do on the portfolio and how to
 - [Experience](./experience.md): the work history list with logos, dates and types.
 - [Projects](./projects.md): project cards with images, tags, hover video and Explore/GitHub links.
 - [Footer](./footer.md): contact mailto, credit line and version link to the repo.
+- [Margin clock](./clock.md): today's date and live local time set vertically in the side margins (`lg` and up).

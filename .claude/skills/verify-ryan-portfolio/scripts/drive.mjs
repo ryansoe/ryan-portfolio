@@ -1,5 +1,5 @@
 // Drives the portfolio in headless Chromium and writes evidence.
-// Invoked by `verify drive <journey> [--viewport desktop|mobile]`; not meant to run directly.
+// Invoked by `verify drive <journey> [--viewport desktop|laptop|mobile]`; not meant to run directly.
 import { createRequire } from "node:module";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -15,6 +15,7 @@ const vpIdx = args.indexOf("--viewport");
 const viewport = vpIdx >= 0 ? args[vpIdx + 1] : "desktop";
 const VIEWPORTS = {
   desktop: { viewport: { width: 1440, height: 900 } },
+  laptop: { viewport: { width: 1024, height: 768 } },
   mobile: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 },
 };
 if (!VIEWPORTS[viewport]) throw new Error(`unknown viewport ${viewport}`);
@@ -137,7 +138,7 @@ const journeys = {
       const card = cards.nth(i);
       await card.scrollIntoViewIfNeeded();
       // Stagger (50ms x index) plus a 0.4s transition: wait for the settled state, not a fixed delay.
-      await page.waitForFunction((el) => getComputedStyle(el).opacity === "1",
+      await page.waitForFunction((el) => getComputedStyle(el).opacity === "1" && ["none", "matrix(1, 0, 0, 1, 0, 0)"].includes(getComputedStyle(el).transform),
         await card.elementHandle(), { timeout: 5000 }).catch(() => {});
       const title = (await card.getByRole("heading", { level: 3 }).textContent())?.trim();
       const tags = await card.locator("span.uppercase.rounded-md").allTextContents();
@@ -196,6 +197,46 @@ const journeys = {
     const u = await popupUrl(version);
     observed.versionOpened = u;
     check(u === observed.versionHref, `clicking version opens ${u}`);
+  },
+
+  async clock() {
+    // Fake clock starts before the page loads, so the first render already shows the frozen date.
+    await page.clock.install({ time: new Date("2026-09-04T07:11:30") });
+    await openHome();
+    // Freeze at a known second so reads are exact; the page-load wait above ran on fake time too.
+    await page.clock.pauseAt(new Date("2026-09-04T07:11:40"));
+    const [date, time] = [page.locator("time").nth(0), page.locator("time").nth(1)];
+    if (viewport === "mobile") {
+      check(!(await date.isVisible()) && !(await time.isVisible()), "date and time labels hidden on mobile");
+      await shot("viewport");
+      return;
+    }
+    const read = async (l) => (await l.textContent())?.trim();
+    observed.date = await read(date);
+    observed.time = await read(time);
+    check(observed.date === "04 SEP 2026", `left label reads "${observed.date}"`);
+    check(observed.time === "07:11:40 AM", `right label reads "${observed.time}"`);
+    observed.writingModes = await Promise.all([date, time].map((l) => l.evaluate((e) => getComputedStyle(e).writingMode)));
+    check(observed.writingModes.every((m) => m === "vertical-rl"), `both labels set vertically (${observed.writingModes})`);
+    const content = await page.locator("section").first().locator("> div").boundingBox();
+    const vp = page.viewportSize();
+    const [db, tb] = [await date.boundingBox(), await time.boundingBox()];
+    observed.boxes = { content, date: db, time: tb, viewport: vp };
+    const inViewport = (b) => b.x >= 0 && b.y >= 0 && b.x + b.width <= vp.width && b.y + b.height <= vp.height;
+    check(db.x + db.width < content.x && inViewport(db), `date label in left margin (right edge ${Math.round(db.x + db.width)} < content left ${Math.round(content.x)})`);
+    check(tb.x > content.x + content.width && inViewport(tb), `time label in right margin (left edge ${Math.round(tb.x)} > content right ${Math.round(content.x + content.width)})`);
+    const midY = (b) => b.y + b.height / 2;
+    check(Math.abs(midY(db) - vp.height / 2) < 2 && Math.abs(midY(tb) - vp.height / 2) < 2, "both labels vertically centered in the viewport");
+    await shot("viewport");
+    const heightAt40 = (await time.boundingBox()).height;
+    await page.clock.runFor(1_000);
+    observed.timeAfterSecond = await read(time);
+    check(observed.timeAfterSecond === "07:11:41 AM", `right label after 1s reads "${observed.timeAfterSecond}"`);
+    observed.heights = [heightAt40, (await time.boundingBox()).height];
+    check(Math.abs(observed.heights[0] - observed.heights[1]) < 0.5, `time label length steady as seconds tick (${observed.heights.map(Math.round)})`);
+    await page.clock.runFor(60_000);
+    observed.timeAfterMinute = await read(time);
+    check(observed.timeAfterMinute === "07:12:41 AM", `right label after 61s reads "${observed.timeAfterMinute}"`);
   },
 
   // Settled full-page screenshot for before/after pixel comparison (scripts/compare.py).
