@@ -1,6 +1,7 @@
 // components/ProjectSection.tsx
 import { projects } from "@/presets/work";
-import AnimatedProjectCard from "./AnimatedProjectCard";
+import ProjectCard from "./ProjectCard";
+import FadeInOnScroll from "./FadeInOnScroll";
 import NoisyIcon from "./NoisyIcon";
 import FadeInOnLoad from "./FadeInOnLoad";
 
@@ -23,7 +24,10 @@ const ProjectSection = () => {
         </FadeInOnLoad>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
           {sortedProjects.map((project, index) => (
-            <AnimatedProjectCard key={project.id} index={index} {...project} />
+            // startAfter waits out the page-load cascade (header fades in at 750ms).
+            <FadeInOnScroll key={project.id} delay={index * 50} threshold={0.2} startAfter={900}>
+              <ProjectCard {...project} />
+            </FadeInOnScroll>
           ))}
         </div>
       </div>

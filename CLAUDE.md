@@ -26,13 +26,13 @@ To add/edit projects or work experience, update these arrays — no component ch
 ### Component Patterns
 
 - **Client components** (`"use client"`) — anything with animations, state, or IntersectionObserver
-- **Animation wrappers** — `FadeInOnLoad` (page-load fade), `FadeInOnScroll` (scroll-triggered via IntersectionObserver). Stagger delays are passed as props.
+- **Animation wrappers** — `FadeInOnLoad` (page-load fade), `FadeInOnScroll` (scroll-triggered via IntersectionObserver; `startAfter` delays observing, used by project cards to wait out the load cascade). Stagger delays are passed as props.
 - **Section layout** — each section component (Hero, Work, Project, Footer) is self-contained with its own layout and data import
 - Path alias `@/*` maps to `src/*`
 
 ### Styling
 
 - Tailwind CSS v4 (PostCSS plugin, no `tailwind.config.js`)
-- Custom keyframe animations defined in `src/app/globals.css` (`fadeInUp`, `project-card-animate`)
-- Custom Recoleta serif font loaded via `@font-face` in globals.css; Google Fonts (Geist, Geist Mono, Roboto Mono) loaded in layout
+- Custom keyframe animations defined in `src/app/globals.css` (`fadeInUp`, `popOut`, `scroll-fade-animate`)
+- Custom Recoleta serif font loaded via `@font-face` in globals.css; Roboto Mono loaded via `next/font` in layout
 - Responsive with mobile-first breakpoints; content constrained to ~66% width on large screens
