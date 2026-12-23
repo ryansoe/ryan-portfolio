@@ -63,8 +63,7 @@ h3 {
   @apply text-2xl md:text-xl font-bold;
 }
 
-/* Recoleta utility class */
-.font-dm-serif {
+.font-recoleta {
   font-family: "Recoleta", serif;
 }
 
@@ -109,20 +108,6 @@ section {
 .pop-out-animate {
   animation: popOut 0.4s ease-out forwards;
   opacity: 0;
-}
-
-/* Scroll-triggered fade-in animation for project cards */
-.project-card-animate {
-  opacity: 0;
-  transform: translateY(30px);
-  transition: opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1),
-    transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
-  will-change: opacity, transform;
-}
-
-.project-card-animate.project-card-visible {
-  opacity: 1;
-  transform: translateY(0);
 }
 
 /* Generic scroll-triggered fade-in */

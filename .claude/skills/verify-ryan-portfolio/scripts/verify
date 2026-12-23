@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Verification harness for the ryan-portfolio Next.js site.
+# Usage: verify launch | doctor | drive <journey> [--viewport desktop|mobile] | cleanup
+set -euo pipefail
+
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO="$(cd "$SKILL_DIR/../../.." && pwd)"
+PORT="${VERIFY_PORT:-3100}"
+STATE="$REPO/.verify/state"
+RUNS="$REPO/.verify/runs"
+PW_HOME="${VERIFY_PW_HOME:-$HOME/.cache/verify-ryan-portfolio}"
+PW_VERSION="1.58.2"
+
+die() { echo "verify: $*" >&2; exit 1; }
+
+foreign_next_dev() {
+  # Any `next dev` whose cwd is this repo and that we did not start.
+  local ours=""; [[ -f "$STATE/pid" ]] && ours="$(cat "$STATE/pid")"
+  for pid in $(pgrep -f "next dev" || true); do
+    local cwd; cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')"
+    [[ "$cwd" == "$REPO" ]] || continue
+    local pgid; pgid="$(ps -o pgid= -p "$pid" | tr -d ' ')"
+    [[ -n "$ours" && "$pgid" == "$ours" ]] && continue
+    echo "$pid"
+  done
+}
+
+ensure_playwright() {
+  if [[ ! -d "$PW_HOME/node_modules/playwright" ]]; then
+    echo "verify: installing playwright@$PW_VERSION into $PW_HOME (one time)" >&2
+    mkdir -p "$PW_HOME"
+    npm install --silent --no-save --prefix "$PW_HOME" "playwright@$PW_VERSION" >&2
+    (cd "$PW_HOME" && npx --no-install playwright install chromium >&2)
+  fi
+}
+
+cmd_launch() {
+  [[ -f "$STATE/pid" ]] && kill -0 -- "-$(cat "$STATE/pid")" 2>/dev/null && die "an instance from this harness is already running (pgid $(cat "$STATE/pid")); run 'verify cleanup' first"
+  local foreign; foreign="$(foreign_next_dev)"
+  [[ -z "$foreign" ]] || die "the user's own 'next dev' is running in this repo (pid $foreign). Both would write .next/; refusing to double-drive. Ask the user to stop it."
+  lsof -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1 && die "port $PORT is taken; set VERIFY_PORT to a free port"
+  [[ -d "$REPO/node_modules/next" ]] || (cd "$REPO" && npm install)
+  mkdir -p "$STATE"
+  rm -f "$STATE"/*
+  # set -m gives the child its own process group, so cleanup kills exactly what we started.
+  set -m
+  (cd "$REPO" && exec npx --no-install next dev --port "$PORT") >"$STATE/server.log" 2>&1 &
+  local pid=$!
+  set +m
+  echo "$pid" >"$STATE/pid"; echo "$PORT" >"$STATE/port"
+  git -C "$REPO" rev-parse --short HEAD >"$STATE/rev"
+  echo "verify: started next dev pgid=$pid port=$PORT; waiting for ready" >&2
+  for _ in $(seq 1 120); do
+    kill -0 "$pid" 2>/dev/null || { cat "$STATE/server.log" >&2; die "dev server exited during startup"; }
+    # Ready = the page compiles and renders the hero h1, not just a listening socket.
+    if curl -fsS --max-time 60 "http://127.0.0.1:$PORT/" 2>/dev/null | grep -q '<h1'; then
+      echo "verify: ready at http://127.0.0.1:$PORT/"; return 0
+    fi
+    sleep 1
+  done
+  die "not ready after 120s; see $STATE/server.log"
+}
+
+cmd_doctor() {
+  local ok=1
+  [[ -f "$STATE/pid" ]] || die "no instance recorded; run 'verify launch'"
+  local pid port; pid="$(cat "$STATE/pid")"; port="$(cat "$STATE/port")"
+  if kill -0 -- "-$pid" 2>/dev/null; then echo "process: up (pgid $pid)"; else echo "process: DOWN"; ok=0; fi
+  local listener; listener="$(lsof -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -1 || true)"
+  if [[ -n "$listener" && "$(ps -o pgid= -p "$listener" | tr -d ' ')" == "$pid" ]]; then
+    echo "port: $port owned by our process group"
+  else echo "port: $port NOT owned by us (listener: ${listener:-none})"; ok=0; fi
+  local code; code="$(curl -s -o "$STATE/doctor.html" -w '%{http_code}' --max-time 60 "http://127.0.0.1:$port/" || true)"
+  if [[ "$code" == 200 ]] && grep -q '<h1' "$STATE/doctor.html"; then echo "http: 200 with hero h1"; else echo "http: $code, hero missing"; ok=0; fi
+  local now; now="$(git -C "$REPO" rev-parse --short HEAD)"
+  echo "build: launched at $(cat "$STATE/rev"), HEAD now $now (dev server hot-reloads working-tree edits)"
+  if grep -qiE 'error|failed to compile' "$STATE/server.log"; then echo "log: errors present, see $STATE/server.log"; ok=0; else echo "log: clean"; fi
+  [[ $ok == 1 ]] && echo "doctor: OK" || { echo "doctor: NOT OK"; exit 1; }
+}
+
+cmd_drive() {
+  [[ $# -ge 1 ]] || die "usage: verify drive <journey> [--viewport desktop|mobile]"
+  [[ -f "$STATE/port" ]] || die "no instance; run 'verify launch'"
+  ensure_playwright
+  local run_id="${VERIFY_RUN_ID:-$(date +%Y%m%d-%H%M%S)}"
+  local out="$RUNS/$run_id"; mkdir -p "$out"
+  VERIFY_PW_HOME="$PW_HOME" VERIFY_URL="http://127.0.0.1:$(cat "$STATE/port")/" VERIFY_OUT="$out" \
+    node "$SKILL_DIR/scripts/drive.mjs" "$@"
+}
+
+cmd_cleanup() {
+  if [[ -f "$STATE/pid" ]]; then
+    local pid; pid="$(cat "$STATE/pid")"
+    if kill -0 -- "-$pid" 2>/dev/null; then
+      kill -TERM -- "-$pid" 2>/dev/null || true
+      for _ in $(seq 1 10); do kill -0 -- "-$pid" 2>/dev/null || break; sleep 0.5; done
+      kill -KILL -- "-$pid" 2>/dev/null || true
+      echo "verify: stopped process group $pid"
+    else echo "verify: process group $pid already gone"; fi
+  else echo "verify: nothing recorded to stop"; fi
+  rm -rf "$STATE"
+  echo "verify: evidence kept in $RUNS"
+}
+
+case "${1:-}" in
+  launch) cmd_launch ;;
+  doctor) cmd_doctor ;;
+  drive) shift; cmd_drive "$@" ;;
+  cleanup) cmd_cleanup ;;
+  *) die "usage: verify launch | doctor | drive <journey> [--viewport desktop|mobile] | cleanup" ;;
+esac

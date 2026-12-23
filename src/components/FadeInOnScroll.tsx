@@ -7,6 +7,7 @@ interface Props {
   children: React.ReactNode;
   className?: string;
   threshold?: number;
+  startAfter?: number;
 }
 
 export default function FadeInOnScroll({
@@ -14,33 +15,33 @@ export default function FadeInOnScroll({
   children,
   className,
   threshold = 0.1,
+  startAfter = 0,
 }: Props) {
   const [isVisible, setIsVisible] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
+    const el = ref.current;
+    if (!el) return;
+    let observer: IntersectionObserver | undefined;
+    const start = setTimeout(() => {
+      observer = new IntersectionObserver(
+        ([entry]) => {
           if (entry.isIntersecting) {
             setIsVisible(true);
-            observer.unobserve(entry.target);
+            observer?.disconnect();
           }
-        });
-      },
-      { threshold }
-    );
-
-    if (ref.current) {
-      observer.observe(ref.current);
-    }
+        },
+        { threshold }
+      );
+      observer.observe(el);
+    }, startAfter);
 
     return () => {
-      if (ref.current) {
-        observer.unobserve(ref.current);
-      }
+      clearTimeout(start);
+      observer?.disconnect();
     };
-  }, [threshold]);
+  }, [threshold, startAfter]);
 
   return (
     <div

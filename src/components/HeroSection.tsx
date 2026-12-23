@@ -44,7 +44,7 @@ const HeroSection = () => {
         </FadeInOnLoad>
 
         <FadeInOnLoad delay={150}>
-          <p className="text-lg sm:text-xl font-medium italic font-dm-serif text-black mb-2 leading-relaxed">
+          <p className="text-lg sm:text-xl font-medium italic font-recoleta text-black mb-2 leading-relaxed">
             {personalInfo.description}
           </p>
         </FadeInOnLoad>
