@@ -5,9 +5,23 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatedUnderline } from "@/components/ui/animated-underline";
 import FadeInOnLoad from "@/components/FadeInOnLoad";
 
+const obfuscatedEmail = personalInfo.email
+  .replace("@", " [at] ")
+  .replaceAll(".", " (dot) ");
+
 const HeroSection = () => {
   const [activeLinkIndex, setActiveLinkIndex] = useState<number | null>(null);
   const activeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const copyEmail = () =>
+    navigator.clipboard.writeText(personalInfo.email).then(() => setCopied(true));
+
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 900);
+    return () => clearTimeout(t);
+  }, [copied]);
 
   const handleTouchStart = (index: number) => {
     if (activeTimeoutRef.current) {
@@ -40,7 +54,28 @@ const HeroSection = () => {
     <section className="px-4 pt-8 md:pt-12 bg-white">
       <div className="max-w-full sm:max-w-[95%] lg:max-w-[66.67%] mx-auto text-left">
         <FadeInOnLoad delay={0}>
-          <h1 className="font-medium mb-2 text-black">{personalInfo.name}</h1>
+          <div tabIndex={-1} className="group relative flex items-baseline w-fit mb-2 outline-none">
+            <h1 className="font-medium text-black transition-opacity duration-300 max-sm:group-hover:opacity-0 max-sm:group-focus-within:opacity-0">
+              {personalInfo.name}
+            </h1>
+            <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center sm:static sm:w-0">
+              <button
+                type="button"
+                aria-label="Copy email address"
+                onClick={copyEmail}
+                className="whitespace-nowrap text-left tracking-tighter font-roboto-mono italic font-medium text-lg sm:text-xl md:text-2xl sm:pl-4 sm:py-1 text-gray-500 cursor-pointer outline-none focus-visible:underline underline-offset-4 opacity-0 pointer-events-none transition duration-300 ease-out sm:-translate-x-4 group-hover:opacity-100 group-hover:translate-x-0 group-hover:pointer-events-auto group-has-[:focus-visible]:opacity-100 group-has-[:focus-visible]:translate-x-0 group-has-[:focus-visible]:pointer-events-auto max-sm:group-focus-within:opacity-100 max-sm:group-focus-within:pointer-events-auto"
+              >
+                <span className="grid">
+                  <span className={`col-start-1 row-start-1 transition-opacity duration-300 ${copied ? "opacity-0" : "opacity-100"}`}>
+                    {obfuscatedEmail}
+                  </span>
+                  <span aria-hidden={!copied} className={`col-start-1 row-start-1 transition-opacity duration-300 ${copied ? "opacity-100" : "opacity-0"}`}>
+                    copied!
+                  </span>
+                </span>
+              </button>
+            </span>
+          </div>
         </FadeInOnLoad>
 
         <FadeInOnLoad delay={150}>
