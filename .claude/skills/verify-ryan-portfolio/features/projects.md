@@ -6,6 +6,7 @@ A grid of project cards (one column on mobile, two from `sm`), newest (highest i
 
 - `proj-cards`: one card per uncommented `projects` entry, sorted by `id` descending.
 - `proj-scroll-in`: each card fades and slides in when 20% visible, staggered 50ms by index.
+- `proj-touch-hover`: on a phone, tapping a card (not a link) puts the whole card in its hover state: background, lift and darker tags together.
 - `proj-hover-video`: on desktop hover the video plays from 0 and the image fades out; on mouse leave the video pauses.
 - `proj-hover-gradient`: on hover a `::before` layer behind the content fades in over 300ms with a vertical `linear-gradient(180deg, #ec4899, #f97316, #f59e0b, #fffbeb, #3b82f6)`, plus a black `8px 8px 0` shadow. The gradient sits on a layer because `background-image` cannot transition. It lives in `globals.css` under `.project-card-hover::before`.
 - `proj-links`: `Explore` (`projectUrl`, also the image link) and `GitHub` (`githubUrl`), each shown only if set, opening in a new tab.
@@ -27,7 +28,7 @@ Preconditions:
 - **Hover preview.** Same run, desktop only: passes `"<title>" hover plays video, leave pauses it` for every card with a video. `projects-desktop-card1-hover.png` shows the first card mid-hover.
 - **Links.** Same run: passes `"<title>" Explore link -> <url>` / `GitHub link -> <url>` for each link present. A card with neither (closed source) shows no link row.
 - **Check content.** Compare `observed.cards` (titles, order, tags, links) against `projects` in `src/presets/work.ts`.
-- **Mobile.** Run `$V drive projects --viewport mobile`. One column. Hover is skipped (touch devices).
+- **Mobile.** Run `$V drive projects --viewport mobile`. One column. Mouse hover is skipped. Instead the journey taps the first card's title and passes `tapping a card shows its hover background on touch`, `tapped card's tags change background on touch` and `tapped card lifts on touch`; see `projects-mobile-card1-tapped.png`.
 - **Proof.** `projects-<viewport>-projects-full.png` (full page), `projects-<viewport>-projects.aria.yml`, `-report.json`.
 
 ## Gotchas
@@ -37,3 +38,5 @@ Preconditions:
 - The video `src` is fetched eagerly. A missing video shows up as `hoverPlays: false`, not as a 404 the page shows.
 - The hover rule sets `background-color`, not the `background` shorthand. It overrides the card's `bg-white` because unlayered CSS beats Tailwind's layered utilities.
 - Markdown in `desc` is only checked visually (screenshot). Check bold and italic in the image.
+- Card hover styles must use plain `:hover` (`[&:hover]:`, `group-[:hover]:`), not Tailwind's `hover:`/`group-hover:`, which only fire on hover-capable devices. The card background uses raw `:hover` in `globals.css`, which a tap triggers, so mixing the two leaves tapped cards half-hovered on phones.
+- Taps stop setting `:hover` after the hero journey opens a link popup in the same page, which is why `all` gives each journey a fresh page.

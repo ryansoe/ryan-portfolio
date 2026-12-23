@@ -37,10 +37,14 @@ await context.route("**/*", (route) => {
   if (route.request().isNavigationRequest()) blockedNavigations.push(u);
   return route.abort();
 });
-const page = await context.newPage();
 const consoleErrors = [];
-page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text()); });
-page.on("pageerror", (e) => consoleErrors.push(String(e)));
+async function freshPage() {
+  const p = await context.newPage();
+  p.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text()); });
+  p.on("pageerror", (e) => consoleErrors.push(String(e)));
+  return p;
+}
+let page = await freshPage();
 
 async function shot(name, opts = {}) {
   const p = path.join(OUT, `${tag(name)}.png`);
@@ -304,6 +308,27 @@ const journeys = {
       for (const [k, h] of [["Explore", rec.explore], ["GitHub", rec.github]])
         if (h) check(/^https:\/\//.test(h), `"${title}" ${k} link -> ${h}`);
     }
+    if (viewport === "mobile" && n > 0) {
+      // Touch: a tap puts the card in its hover state (sticky :hover). Every part of that state must apply
+      // together: background, lift and tags. Tailwind's hover: variants only fire on hover-capable devices.
+      const card = cards.first(), face = card.locator(".project-card-hover"), tag = card.locator("span.uppercase.rounded-md").first();
+      await card.scrollIntoViewIfNeeded();
+      const read = async () => ({
+        background: await face.evaluate((el) => { const b = getComputedStyle(el, "::before");
+          return getComputedStyle(el).backgroundImage !== "none" || (b.content !== "none" && b.backgroundImage !== "none" && b.opacity === "1"); }),
+        lift: await face.evaluate((el) => getComputedStyle(el).translate),
+        tag: await tag.evaluate((el) => getComputedStyle(el).backgroundColor),
+      });
+      const before = await read();
+      await card.getByRole("heading", { level: 3 }).tap();
+      await page.waitForTimeout(600);
+      const after = await read();
+      observed.touch = { before, after };
+      check(after.background, "tapping a card shows its hover background on touch");
+      check(after.tag !== before.tag, `tapped card's tags change background on touch (${before.tag} -> ${after.tag})`);
+      check(after.lift !== before.lift, `tapped card lifts on touch (translate ${before.lift} -> ${after.lift})`);
+      await shot("card1-tapped", { clip: await card.boundingBox() });
+    }
     const grid = page.locator("section:has(h2:text-is('Projects'))");
     await aria("projects", grid);
     await shot("projects-full", { fullPage: true });
@@ -402,7 +427,10 @@ const journeys = {
     check(observed.firstCardOpacityEarly === "0", `first card still hidden right after load (opacity ${observed.firstCardOpacityEarly})`);
   },
 };
-journeys.all = async () => { for (const j of ["hero", "experience", "projects", "footer"]) { console.log(`--- ${j}`); await journeys[j](); } };
+// Each journey gets a fresh page so `all` behaves like running each one alone
+// (opening a link popup in hero otherwise stops later taps from setting :hover).
+journeys.all = async () => { for (const j of ["hero", "experience", "projects", "footer"]) {
+    await page.close(); page = await freshPage(); console.log(`--- ${j}`); await journeys[j](); } };
 
 if (!journeys[journey]) { console.error(`unknown journey "${journey}"; one of ${Object.keys(journeys).join(", ")}`); process.exit(2); }
 try {
