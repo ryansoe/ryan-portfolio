@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Verification harness for the ryan-portfolio Next.js site.
-# Usage: verify launch | doctor | drive <journey> [--viewport desktop|mobile] | cleanup
+# Usage: verify launch | doctor | drive <journey> [--viewport desktop|laptop|mobile] | cleanup
 set -euo pipefail
 
 SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -79,7 +79,7 @@ cmd_doctor() {
 }
 
 cmd_drive() {
-  [[ $# -ge 1 ]] || die "usage: verify drive <journey> [--viewport desktop|mobile]"
+  [[ $# -ge 1 ]] || die "usage: verify drive <journey> [--viewport desktop|laptop|mobile]"
   [[ -f "$STATE/port" ]] || die "no instance; run 'verify launch'"
   ensure_playwright
   local run_id="${VERIFY_RUN_ID:-$(date +%Y%m%d-%H%M%S)}"
@@ -107,5 +107,5 @@ case "${1:-}" in
   doctor) cmd_doctor ;;
   drive) shift; cmd_drive "$@" ;;
   cleanup) cmd_cleanup ;;
-  *) die "usage: verify launch | doctor | drive <journey> [--viewport desktop|mobile] | cleanup" ;;
+  *) die "usage: verify launch | doctor | drive <journey> [--viewport desktop|laptop|mobile] | cleanup" ;;
 esac
