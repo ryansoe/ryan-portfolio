@@ -1,5 +1,6 @@
 import { personalInfo } from "@/presets/personal";
 import FadeInOnScroll from "./FadeInOnScroll";
+import { ArrowIcon } from "@/components/ui/arrow-icon";
 
 const Footer = () => {
   const credit = `DESIGNED AND BUILT BY ${personalInfo.name.toUpperCase()}`;
@@ -43,10 +44,11 @@ const Footer = () => {
                 href={personalInfo.repoUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="hover:underline transition-all duration-200"
+                className="group/version"
               >
-                {`VERSION ${personalInfo.version}`}{" "}
-                <span className="text-base emoji-text">↗</span>
+                {/* Underline only the text: the SVG arrow can't be underlined, so the line would stop at the space. */}
+                <span className="group-[:hover]/version:underline">{`VERSION ${personalInfo.version}`}</span>{" "}
+                <ArrowIcon upRight />
               </a>
             </FadeInOnScroll>
           </div>

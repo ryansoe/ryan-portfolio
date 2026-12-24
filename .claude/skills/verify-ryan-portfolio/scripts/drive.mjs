@@ -1,7 +1,7 @@
 // Drives the portfolio in headless Chromium and writes evidence.
 // Invoked by `verify drive <journey> [--viewport desktop|laptop|mobile]`; not meant to run directly.
 import { createRequire } from "node:module";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const require = createRequire(path.join(process.env.VERIFY_PW_HOME, "node_modules", "x.js"));
@@ -334,6 +334,94 @@ const journeys = {
     await shot("projects-full", { fullPage: true });
   },
 
+  async writings() {
+    await openHome();
+    const section = page.locator("section:has(h2:text-is('Writings'))");
+    await section.scrollIntoViewIfNeeded();
+    // Header and list fade in on scroll (0.4s plus a 100ms stagger on the list).
+    await page.waitForFunction((el) => [...el.querySelectorAll(".scroll-fade-animate")]
+      .every((e) => getComputedStyle(e).opacity === "1"), await section.elementHandle(), { timeout: 5000 }).catch(() => {});
+    check(await section.getByRole("heading", { name: "Writings" }).isVisible(), "Writings heading visible after scroll");
+    check(await imgLoaded(section.getByRole("img", { name: "Writings icon" })), "Writings icon loaded");
+    const rows = section.getByRole("listitem");
+    const n = await rows.count();
+    check(n > 0, `${n} writing rows`);
+    const mobile = viewport === "mobile";
+    const container = await section.locator("> div").boundingBox();
+    const vw = VIEWPORTS[viewport].viewport.width;
+    // The title must match a project title on the live page (checked against it, not hardcoded).
+    const proj = page.locator("section:has(h2:text-is('Projects')) .grid > div").first();
+    const look = (loc) => loc.evaluate((el) => { const s = getComputedStyle(el);
+      return { fontFamily: s.fontFamily, fontSize: s.fontSize, fontWeight: s.fontWeight, textTransform: s.textTransform, color: s.color,
+        rule: `${s.borderBottomWidth} ${s.borderBottomStyle}` }; });
+    const refTitle = await look(proj.getByRole("heading", { level: 3 }));
+    observed.reference = refTitle;
+    // Expected rows from the preset, newest first. Reads id, title and label out of each flat object literal.
+    const preset = readFileSync(new URL("../../../../src/presets/writings.ts", import.meta.url), "utf8");
+    const str = (o, k) => JSON.parse(o.match(new RegExp(`\\b${k}:\\s*("(?:[^"\\\\]|\\\\.)*")`))?.[1] ?? "null");
+    const expected = [...preset.matchAll(/\{[^{}]*\}/g)].map(([o]) => ({ id: Number(o.match(/\bid:\s*(\d+)/)?.[1]),
+      title: str(o, "title"), label: str(o, "label") })).filter((w) => w.title).sort((a, b) => b.id - a.id);
+    // Rules: a double rule on top (4px bar, 3px gap, 1px line), then thin solid black lines between rows and at the bottom.
+    observed.rules = await section.locator("ul").evaluate((ul) => {
+      const top = ul.previousElementSibling, t = getComputedStyle(top), u = getComputedStyle(ul);
+      // Tailwind v4 divide-y draws each divider as a bottom border on every row but the last.
+      const lis = [...ul.children].slice(0, -1).map((li) => { const l = getComputedStyle(li); return `${l.borderBottomWidth} ${l.borderBottomStyle} ${l.borderBottomColor}`; });
+      return { top: `${t.borderTopWidth} ${t.borderTopStyle} ${t.borderTopColor}`, topLine: `${t.borderBottomWidth} ${t.borderBottomStyle} ${t.borderBottomColor}`,
+        gap: top.clientHeight, listTop: u.borderTopWidth, bottom: `${u.borderBottomWidth} ${u.borderBottomStyle} ${u.borderBottomColor}`, between: lis };
+    });
+    const black = (w) => `${w} solid rgb(0, 0, 0)`;
+    const r = observed.rules;
+    check(r.top === black("4px") && r.topLine === black("1px") && r.gap === 3 && r.listTop === "0px",
+      `top is a double rule: 4px bar, ${r.gap}px gap, 1px line, all black (${r.top} / ${r.topLine})`);
+    check(r.bottom === black("1px") && r.between.every((b) => b === black("1px")), `bottom and between-row lines are thin solid black (${r.bottom}; ${r.between.length} between)`);
+    observed.rows = [];
+    for (let i = 0; i < n; i++) {
+      const row = rows.nth(i);
+      const links = row.getByRole("link");
+      const link = links.first(), title = row.getByRole("heading", { level: 3 });
+      const rec = { links: await links.count(), text: await link.evaluate((el) => el.innerText.trim()),
+        title: (await title.textContent())?.trim(), tags: await row.locator("span.rounded-md").count(),
+        href: await link.getAttribute("href"), target: await link.getAttribute("target"), rel: await link.getAttribute("rel"),
+        titleLook: await look(title), linkLook: await look(link) };
+      const want = expected[i]?.label?.toUpperCase();
+      check(rec.links === 1 && rec.text === want, `row ${i + 1} has one link reading "${rec.text}" (want "${want}")`);
+      check(/^https:\/\//.test(rec.href ?? "") && rec.target === "_blank" && /noopener/.test(rec.rel ?? ""), `row ${i + 1} -> ${rec.href} (new tab, ${rec.rel})`);
+      check(["fontFamily", "fontSize", "fontWeight", "color"].every((k) => rec.titleLook[k] === refTitle[k]), `title "${rec.title?.slice(0, 30)}" styled like a project title (${rec.titleLook.fontWeight} ${rec.titleLook.fontSize})`);
+      check(rec.tags === 0, `no badge in the row (${rec.tags})`);
+      check(/Roboto Mono/.test(rec.linkLook.fontFamily) && rec.linkLook.textTransform === "uppercase" && rec.linkLook.fontWeight === "400",
+        `link in uppercase Roboto Mono, weight ${rec.linkLook.fontWeight} (not bold)`);
+      check(rec.linkLook.rule === "2px dotted", `link has a dotted underline at rest (${rec.linkLook.rule})`);
+      const [tb, lb] = [await title.boundingBox(), await link.boundingBox()];
+      Object.assign(rec, { titleBox: tb, linkBox: lb, container });
+      if (mobile) {
+        check(lb.y >= tb.y + tb.height - 1 && lb.x >= 0 && lb.x + lb.width <= vw, `link below the title on mobile, inside the viewport`);
+      } else {
+        check(Math.abs(lb.x + lb.width - (container.x + container.width)) <= 2, `link right edge ${Math.round(lb.x + lb.width)} at container right ${Math.round(container.x + container.width)}`);
+        const mid = (b) => b.y + b.height / 2;
+        check(Math.abs(mid(lb) - mid(tb)) < 3, `link vertically centered on the title`);
+        await link.hover();
+        await page.waitForTimeout(200);
+        rec.hoverRule = (await look(link)).rule;
+        check(rec.hoverRule === "2px solid", `dotted underline turns solid on hover (${rec.hoverRule})`);
+        if (i === 0 && viewport === "desktop") await shot("writings-hover", { clip: await section.boundingBox() });
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(200);
+      }
+      observed.rows.push(rec);
+    }
+    // Order: compare against the preset, newest (highest id) first.
+    const rendered = observed.rows.map((r) => r.title);
+    observed.expectedOrder = expected.map((w) => w.title);
+    check(JSON.stringify(rendered) === JSON.stringify(observed.expectedOrder), `rows render in preset order, highest id first (${rendered.map((t) => `"${t.slice(0, 24)}"`).join(", ")})`);
+    await aria("writings", section);
+    await shot("writings", { clip: await section.boundingBox() });
+    if (n > 0) {
+      const u = await popupUrl(rows.first().getByRole("link"));
+      observed.firstOpened = u;
+      check(u === observed.rows[0].href, `clicking the link opens ${u}`);
+    }
+  },
+
   async footer() {
     await openHome();
     await page.keyboard.press("End");
@@ -397,6 +485,17 @@ const journeys = {
     await page.clock.runFor(60_000);
     observed.timeAfterMinute = await read(time);
     check(observed.timeAfterMinute === "07:12:41 AM", `right label after 61s reads "${observed.timeAfterMinute}"`);
+    // The labels are fixed, so they pass beside every section; Writings rows run to the column's full width.
+    const writings = page.locator("section:has(h2:text-is('Writings')) > div");
+    await writings.scrollIntoViewIfNeeded();
+    // The paused clock also holds the scroll fade's timers; let them run so the screenshot shows the rows.
+    await page.clock.runFor(1_000);
+    await page.waitForTimeout(600);
+    const [wb, wdb, wtb] = [await writings.boundingBox(), await date.boundingBox(), await time.boundingBox()];
+    observed.boxes.writings = wb;
+    check(wdb.x + wdb.width < wb.x && wtb.x > wb.x + wb.width,
+      `labels clear of the Writings column (${Math.round(wdb.x + wdb.width)} < ${Math.round(wb.x)}, ${Math.round(wtb.x)} > ${Math.round(wb.x + wb.width)})`);
+    await shot("writings-viewport");
   },
 
   // Settled full-page screenshot for before/after pixel comparison (scripts/compare.py).
@@ -413,12 +512,63 @@ const journeys = {
     await page.waitForTimeout(1500);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(300);
-    const unsettled = await page.evaluate(() => [...document.querySelectorAll("body *")]
-      .filter((e) => getComputedStyle(e).opacity !== "1" && getComputedStyle(e).display !== "none" && !e.closest("video"))
+    // Only the load/scroll animations must have finished; hover-only elements (the copy-email button) stay hidden by design.
+    const unsettled = await page.evaluate(() => [...document.querySelectorAll(".page-load-animate, .scroll-fade-animate, .pop-out-animate")]
+      .filter((e) => getComputedStyle(e).opacity !== "1" && getComputedStyle(e).display !== "none")
       .map((e) => e.className.toString().slice(0, 60)));
     observed.unsettled = unsettled;
     check(unsettled.length === 0, `every element settled at opacity 1 (${unsettled.length} not)`);
     await shot("page", { fullPage: true, animations: "disabled" });
+    // Outbound arrows are the ArrowIcon SVG (no text arrows): square, resting right, turning to up-right on link hover.
+    observed.arrows = await page.evaluate(() => ({
+      textArrows: (document.body.innerText.match(/[→↗]/g) ?? []).length,
+      links: [...document.querySelectorAll("a.arrow-link")].map((a) => { const svg = a.querySelector("svg.arrow-icon"), b = svg?.getBoundingClientRect();
+        return { text: a.innerText.trim(), newTab: a.target === "_blank", icon: !!svg, square: !!b && Math.abs(b.width - b.height) < 0.5, rotate: svg && getComputedStyle(svg).rotate }; }),
+    }));
+    const A = observed.arrows;
+    check(A.textArrows === 0 && A.links.length > 0 && A.links.every((l) => l.icon && l.newTab && l.square && l.rotate === "none"),
+      `${A.links.length} outbound links use the square ArrowIcon, resting right, no text arrows left (${A.textArrows})`);
+    if (viewport === "desktop") {
+      const rot = (loc) => loc.locator("svg.arrow-icon").evaluate((el) => getComputedStyle(el).rotate);
+      const arrowLinks = page.locator("a.arrow-link");
+      observed.arrowTurns = [];
+      for (let i = 0; i < await arrowLinks.count(); i++) {
+        const l = arrowLinks.nth(i);
+        await l.scrollIntoViewIfNeeded();
+        await l.hover();
+        await page.waitForTimeout(100);
+        const mid = await rot(l);
+        await page.waitForTimeout(400);
+        const on = await rot(l);
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(100);
+        const back = await rot(l);
+        await page.waitForTimeout(400);
+        const off = await rot(l);
+        observed.arrowTurns.push({ text: await l.innerText(), mid, on, back, off });
+      }
+      const partial = (r) => /^-\d+(\.\d+)?deg$/.test(r) && r !== "-45deg";
+      check(observed.arrowTurns.every((t) => t.on === "-45deg" && (t.off === "none" || t.off === "0deg")),
+        `every arrow turns to up-right on hover and back to right after (${observed.arrowTurns.map((t) => t.on).join(", ")})`);
+      check(observed.arrowTurns.every((t) => partial(t.mid) && partial(t.back)), `the turn is animated both ways (e.g. ${observed.arrowTurns[0]?.mid} in, ${observed.arrowTurns[0]?.back} out)`);
+      // The footer version arrow is the exception: always up-right, never turning.
+      const version = page.locator("footer a", { hasText: "VERSION" });
+      await version.scrollIntoViewIfNeeded();
+      const vRot = () => version.locator("svg.arrow-icon").evaluate((el) => getComputedStyle(el).rotate);
+      const vRest = await vRot();
+      await version.hover();
+      await page.waitForTimeout(500);
+      observed.versionArrow = { rest: vRest, hover: await vRot() };
+      check(vRest === "-45deg" && observed.versionArrow.hover === "-45deg", `footer version arrow stays up-right, rest and hover (${vRest}, ${observed.versionArrow.hover})`);
+      await page.mouse.move(0, 0);
+      // Hovering a project card (not its links) must not turn its arrows.
+      const card = page.locator("section:has(h2:text-is('Projects')) .grid > div").first();
+      await card.getByRole("heading", { level: 3 }).hover();
+      await page.waitForTimeout(500);
+      observed.cardHoverArrow = await rot(card.locator("a.arrow-link").first());
+      check(observed.cardHoverArrow === "none", `hovering a card body leaves its arrows pointing right (${observed.cardHoverArrow})`);
+      await page.mouse.move(0, 0);
+    }
     // Timing probe: cards already in view must still be hidden before the 900ms observer start.
     await page.goto(URL_, { waitUntil: "load" });
     await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
@@ -429,7 +579,7 @@ const journeys = {
 };
 // Each journey gets a fresh page so `all` behaves like running each one alone
 // (opening a link popup in hero otherwise stops later taps from setting :hover).
-journeys.all = async () => { for (const j of ["hero", "experience", "projects", "footer"]) {
+journeys.all = async () => { for (const j of ["hero", "experience", "projects", "writings", "footer"]) {
     await page.close(); page = await freshPage(); console.log(`--- ${j}`); await journeys[j](); } };
 
 if (!journeys[journey]) { console.error(`unknown journey "${journey}"; one of ${Object.keys(journeys).join(", ")}`); process.exit(2); }

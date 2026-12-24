@@ -9,7 +9,7 @@ const ProjectSection = () => {
   const sortedProjects = [...projects].sort((a, b) => b.id - a.id);
 
   return (
-    <section className="mb-0 px-4 pb-16 bg-white">
+    <section className="mb-0 px-4 bg-white">
       <div className="max-w-full sm:max-w-[95%] lg:max-w-[66.67%] mx-auto">
         <FadeInOnLoad delay={750}>
           <div className="flex items-center justify-center gap-2 mb-5">

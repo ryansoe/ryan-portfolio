@@ -151,6 +151,25 @@ section {
   opacity: 1;
 }
 
+/* Outbound link arrow (ArrowIcon): rests pointing right, turns up-right while its link is
+   hovered or keyboard-focused. Plain :hover so it also follows a tap on touch devices. */
+.arrow-icon {
+  display: inline-block;
+  vertical-align: -0.125em;
+  transition: rotate 0.3s ease-out;
+}
+
+.arrow-link:hover .arrow-icon,
+.arrow-link:focus-visible .arrow-icon {
+  rotate: -45deg;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arrow-icon {
+    transition: none;
+  }
+}
+
 /* Emoji text rendering */
 .emoji-text {
   font-family: monospace;
