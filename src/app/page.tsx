@@ -1,6 +1,7 @@
 import HeroSection from "@/components/HeroSection";
 import WorkSection from "@/components/WorkSection";
 import ProjectSection from "@/components/ProjectSection";
+import WritingsSection from "@/components/WritingsSection";
 import Footer from "@/components/Footer";
 import MarginClock from "@/components/MarginClock";
 
@@ -10,6 +11,7 @@ export default function Home() {
       <HeroSection />
       <WorkSection />
       <ProjectSection />
+      <WritingsSection />
       <Footer />
       <MarginClock />
     </div>
