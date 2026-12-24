@@ -5,7 +5,7 @@ description: Launch the ryan-portfolio Next.js site (a single-page web UI) on it
 
 # Verify ryan-portfolio
 
-The app is one page at `/`. It has four sections: hero, Experience, Projects and footer. From `lg` up, the side margins also show today's date and the live local time. All content comes from `src/presets/personal.ts` and `src/presets/work.ts`. A visitor can read it, hover project cards (a preview video plays) and follow links that open in a new tab. There is no backend, database or auth.
+The app is one page at `/`. It has five sections: hero, Experience, Projects, Writings and footer. From `lg` up, the side margins also show today's date and the live local time. All content comes from `src/presets/personal.ts`, `src/presets/work.ts` and `src/presets/writings.ts`. A visitor can read it, hover project cards (a preview video plays) and follow links that open in a new tab. There is no backend, database or auth.
 
 Everything goes through one executable: `.claude/skills/verify-ryan-portfolio/scripts/verify` (run from the repo root; below it is `$V`).
 
@@ -31,7 +31,7 @@ Dev mode hot-reloads, so edits made after launch are live on the next `drive`. W
 
 ## Drive
 
-`$V drive <journey>` runs `scripts/drive.mjs` with Playwright 1.58.2 installed once into `~/.cache/verify-ryan-portfolio` (not into the project's package.json). Journeys: `hero`, `experience`, `projects`, `footer`, `clock`, `all` (the first four), and `snapshot`. Viewports: `desktop` (1440×900, default), `laptop` (1024×768, the `lg` edge) and `mobile` (390×844, touch). Layout differs by breakpoint (`sm`, `md`, `lg`), so a layout change needs desktop and mobile, plus laptop for anything that lives in the `lg` side margins.
+`$V drive <journey>` runs `scripts/drive.mjs` with Playwright 1.58.2 installed once into `~/.cache/verify-ryan-portfolio` (not into the project's package.json). Journeys: `hero`, `experience`, `projects`, `writings`, `footer`, `clock`, `all` (the first five), and `snapshot`. Viewports: `desktop` (1440×900, default), `laptop` (1024×768, the `lg` edge) and `mobile` (390×844, touch). Layout differs by breakpoint (`sm`, `md`, `lg`), so a layout change needs desktop and mobile, plus laptop for anything that lives in the `lg` side margins.
 
 Each check prints `PASS`/`FAIL`, the run ends with `RESULT PASS|FAIL`, and the exit code is 0 or 1. The recipe for each section, with its handles and pass criteria, is in [`features/`](features/README.md). Read the matching file before driving.
 

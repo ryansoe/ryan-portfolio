@@ -22,7 +22,7 @@ Preconditions:
 - Doctor OK.
 
 - **Read the labels.** Run `$V drive clock`. The journey installs Playwright's fake clock at `2026-09-04T07:11:30` (local zone) before loading, pauses it at `07:11:40`, then passes `left label reads "04 SEP 2026"`, `right label reads "07:11:40 AM"` and `both labels set vertically`.
-- **Placement.** Same run: `date label in left margin`, `time label in right margin` (box edges against the hero content column) and `both labels vertically centered in the viewport`.
+- **Placement.** Same run: `date label in left margin`, `time label in right margin` (box edges against the hero content column) and `both labels vertically centered in the viewport`. It then scrolls the Writings section into view and passes `labels clear of the Writings column` (`clock-<viewport>-writings-viewport.png`).
 - **Live update.** Same run: advances 1s and passes `right label after 1s reads "07:11:41 AM"` and `time label length steady as seconds tick`, then 60s more and passes `right label after 61s reads "07:12:41 AM"`.
 - **Narrowest margin.** Run `$V drive clock --viewport laptop` (1024×768) for the same checks at the `lg` breakpoint.
 - **Mobile.** Run `$V drive clock --viewport mobile`. Passes `date and time labels hidden on mobile`.
